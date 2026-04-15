@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Server-Sent Events — Demo Didático</title>
+  <style>
+    /* ── Reset e base ── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    h1 { font-size: 1.6rem; font-weight: 700; color: #f8fafc; }
+    h2 { font-size: 1rem; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 12px; }
+
+    /* ── Layout ── */
+    .layout {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 20px;
+      max-width: 1200px;
+      margin: 20px auto 0;
+    }
+
+    @media (max-width: 800px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    /* ── Cards ── */
+    .card {
+      background: #1e2433;
+      border: 1px solid #2d3748;
+      border-radius: 12px;
+      padding: 20px;
+    }
+
+    /* ── Badge de status da conexão ── */
+    #status-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid #2d3748;
+      background: #151a27;
+      margin-bottom: 20px;
+    }
+
+    .dot {
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      transition: background .3s;
+    }
+    .dot.connecting { background: #f59e0b; animation: pulse 1s infinite; }
+    .dot.open       { background: #22c55e; }
+    .dot.error      { background: #ef4444; }
+    .dot.closed     { background: #64748b; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: .4; }
+    }
+
+    #status-text { font-size: .9rem; }
+    #status-text strong { color: #f8fafc; }
+
+    /* ── Métricas ── */
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+
+    .metric {
+      background: #151a27;
+      border: 1px solid #2d3748;
+      border-radius: 8px;
+      padding: 12px;
+      text-align: center;
+    }
+    .metric .value { font-size: 1.8rem; font-weight: 700; color: #6366f1; }
+    .metric .label { font-size: .75rem; color: #64748b; margin-top: 2px; }
+
+    /* ── Botões ── */
+    .btn-group { display: flex; flex-direction: column; gap: 8px; }
+
+    button {
+      width: 100%;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      font-size: .875rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s, transform .1s;
+    }
+    button:active { transform: scale(.97); }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+
+    .btn-primary   { background: #6366f1; color: #fff; }
+    .btn-success   { background: #22c55e; color: #0f172a; }
+    .btn-warning   { background: #f59e0b; color: #0f172a; }
+    .btn-danger    { background: #ef4444; color: #fff; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .btn-ghost     { background: transparent; border: 1px solid #334155; color: #94a3b8; }
+
+    /* ── Broadcast input ── */
+    .input-group { display: flex; gap: 8px; margin-bottom: 8px; }
+    input[type="text"] {
+      flex: 1;
+      background: #151a27;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      color: #e2e8f0;
+      padding: 9px 12px;
+      font-size: .875rem;
+    }
+    input[type="text"]:focus { outline: 2px solid #6366f1; border-color: transparent; }
+
+    /* ── Log de eventos ── */
+    #event-log {
+      background: #0a0d14;
+      border: 1px solid #1e2433;
+      border-radius: 8px;
+      padding: 12px;
+      height: 520px;
+      overflow-y: auto;
+      font-family: 'Cascadia Code', 'Fira Code', 'Courier New', monospace;
+      font-size: .8rem;
+      line-height: 1.6;
+      scroll-behavior: smooth;
+    }
+
+    .log-entry {
+      display: grid;
+      grid-template-columns: 90px 110px 1fr;
+      gap: 8px;
+      padding: 5px 6px;
+      border-radius: 4px;
+      border-bottom: 1px solid #0f111a;
+      animation: fadeIn .2s ease;
+    }
+    .log-entry:hover { background: #111520; }
+
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; } }
+
+    .log-time  { color: #475569; white-space: nowrap; }
+    .log-event { font-weight: 700; white-space: nowrap; }
+    .log-data  { color: #cbd5e1; word-break: break-all; }
+
+    /* cores por tipo de evento */
+    .ev-connected    .log-event { color: #22c55e; }
+    .ev-ticker       .log-event { color: #38bdf8; }
+    .ev-broadcast    .log-event { color: #a78bfa; }
+    .ev-alert        .log-event { color: #f59e0b; }
+    .ev-progress     .log-event { color: #fb923c; }
+    .ev-progress-done .log-event { color: #4ade80; }
+    .ev-custom-id    .log-event { color: #f472b6; }
+    .ev-multiline    .log-event { color: #67e8f9; }
+    .ev-system       .log-event { color: #64748b; font-style: italic; }
+    .ev-error        .log-event { color: #ef4444; }
+
+    /* ── Legenda ── */
+    .legend {
+      margin-top: 12px;
+      font-size: .75rem;
+      color: #475569;
+      line-height: 1.8;
+    }
+    .legend code {
+      background: #1e2433;
+      padding: 1px 5px;
+      border-radius: 3px;
+      color: #94a3b8;
+    }
+
+    /* ── Header ── */
+    header {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .badge {
+      background: #1e2433;
+      border: 1px solid #334155;
+      border-radius: 20px;
+      padding: 4px 12px;
+      font-size: .75rem;
+      color: #64748b;
+    }
+
+    /* ── Abas proto ── */
+    .proto-box {
+      background: #0a0d14;
+      border: 1px solid #1e2433;
+      border-radius: 8px;
+      padding: 14px;
+      margin-top: 12px;
+      font-family: monospace;
+      font-size: .78rem;
+      color: #64748b;
+      line-height: 1.7;
+    }
+    .proto-box .field   { color: #6366f1; }
+    .proto-box .value   { color: #e2e8f0; }
+    .proto-box .comment { color: #334155; }
+
+    .section-title {
+      font-size: .7rem;
+      text-transform: uppercase;
+      letter-spacing: .1em;
+      color: #334155;
+      margin: 16px 0 6px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Server-Sent Events</h1>
+  <span class="badge">Vanilla JS · Node.js · Sem libs externas</span>
+</header>
+
+<div class="layout">
+
+  <!-- ═══════════════════════════════════════════════════════
+       PAINEL ESQUERDO — controles e informações
+       ═══════════════════════════════════════════════════════ -->
+  <aside>
+
+    <!-- Status da conexão SSE -->
+    <div id="status-bar">
+      <div class="dot connecting" id="status-dot"></div>
+      <div id="status-text">Conectando…</div>
+    </div>
+
+    <!-- Métricas em tempo real -->
+    <div class="metrics">
+      <div class="metric">
+        <div class="value" id="metric-total">0</div>
+        <div class="label">Eventos recebidos</div>
+      </div>
+      <div class="metric">
+        <div class="value" id="metric-online">—</div>
+        <div class="label">Clientes online</div>
+      </div>
+    </div>
+
+    <!-- Broadcast manual -->
+    <div class="card" style="margin-bottom:16px">
+      <h2>Broadcast</h2>
+      <div class="input-group">
+        <input type="text" id="broadcast-input" placeholder="Digite uma mensagem…" />
+      </div>
+      <button class="btn-primary" id="btn-broadcast">Enviar para todos (POST /broadcast)</button>
+      <p class="legend">
+        Envia um POST ao servidor, que distribui o evento SSE para <em>todos</em> os clientes conectados.
+        Abra múltiplas abas para ver o broadcast.
+      </p>
+    </div>
+
+    <!-- Simulação de eventos -->
+    <div class="card" style="margin-bottom:16px">
+      <h2>Simular Eventos</h2>
+      <div class="btn-group">
+        <button class="btn-warning"   data-sim="alert">     Disparar Alerta</button>
+        <button class="btn-success"   data-sim="progress">  Simular Progresso (5 etapas)</button>
+        <button class="btn-secondary" data-sim="with-id">   Evento com ID personalizado</button>
+        <button class="btn-secondary" data-sim="multiline"> Payload multi-linha</button>
+      </div>
+    </div>
+
+    <!-- Controle da conexão -->
+    <div class="card">
+      <h2>Conexão</h2>
+      <div class="btn-group">
+        <button class="btn-danger"  id="btn-close">   Fechar conexão (eventSource.close())</button>
+        <button class="btn-ghost"   id="btn-reconnect" disabled>Reconectar manualmente</button>
+        <button class="btn-ghost"   id="btn-clear">   Limpar log</button>
+      </div>
+      <p class="legend">
+        Ao fechar, o browser <strong>não</strong> reconecta automaticamente — esse é o comportamento de <code>close()</code>.
+        Para simular queda de rede (onde o browser SÍ reconecta), reinicie o servidor.
+      </p>
+    </div>
+
+  </aside>
+
+  <!-- ═══════════════════════════════════════════════════════
+       PAINEL DIREITO — log de eventos e protocolo
+       ═══════════════════════════════════════════════════════ -->
+  <main>
+
+    <div class="card" style="margin-bottom:20px">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px">
+        <h2 style="margin:0">Log de eventos SSE recebidos</h2>
+        <span id="autoscroll-label" style="font-size:.75rem;color:#475569">auto-scroll: ativo</span>
+      </div>
+      <div id="event-log"></div>
+
+      <p class="legend" style="margin-top:12px">
+        Cada linha é um evento SSE recebido via <code>EventSource</code>. Campos exibidos:
+        <strong>horário</strong>, <strong>event</strong> (nome do evento) e <strong>data</strong> (payload).
+      </p>
+    </div>
+
+    <!-- Protocolo wire-format: mostra o texto bruto que trafega no HTTP -->
+    <div class="card">
+      <h2>Como os dados chegam no wire (HTTP stream)</h2>
+
+      <p class="section-title">Cabeçalho HTTP da resposta SSE</p>
+      <div class="proto-box">
+        <span class="field">HTTP/1.1 </span><span class="value">200 OK</span><br>
+        <span class="field">Content-Type: </span><span class="value">text/event-stream</span><br>
+        <span class="field">Cache-Control: </span><span class="value">no-cache</span><br>
+        <span class="field">Connection: </span><span class="value">keep-alive</span><br>
+        <span class="field">Access-Control-Allow-Origin: </span><span class="value">*</span>
+      </div>
+
+      <p class="section-title">Corpo da resposta (stream infinito)</p>
+      <div class="proto-box" id="wire-preview">
+        <span class="comment">← aguardando eventos…</span>
+      </div>
+
+      <p class="legend" style="margin-top:10px">
+        O campo <code>id</code> permite que o browser envie <code>Last-Event-ID</code>
+        ao reconectar, possibilitando replay de eventos perdidos.<br>
+        O campo <code>retry</code> controla o intervalo de reconexão automática (em ms).<br>
+        Linhas com <code>:</code> são comentários (heartbeat) — o browser as ignora.
+      </p>
+    </div>
+
+  </main>
+</div>
+
+<script>
+/**
+ * =============================================================================
+ * SERVER-SENT EVENTS (SSE) — Cliente Browser (Vanilla JS)
+ * =============================================================================
+ *
+ * A API EventSource faz parte da especificação W3C "Server-Sent Events".
+ * Está disponível em todos os browsers modernos (Chrome, Firefox, Safari, Edge).
+ * Não requer WebSocket, nem polyfill, nem biblioteca externa.
+ *
+ * CICLO DE VIDA DE UM EventSource:
+ * ─────────────────────────────────
+ *   new EventSource(url)  → abre conexão HTTP GET para `url`
+ *        ↓
+ *   onopen                → conexão estabelecida, readyState = OPEN (1)
+ *        ↓
+ *   onmessage / addEventListener('evento', ...)
+ *                         → evento recebido, parsed automaticamente
+ *        ↓ (se cair a conexão)
+ *   onerror               → readyState = CONNECTING (0), aguarda `retry` ms
+ *        ↓
+ *   reconecta sozinho     → envia Last-Event-ID no header se havia id anterior
+ *        ↓ (se chamar close())
+ *   readyState = CLOSED (2), sem reconexão automática
+ *
+ * ESTADOS DO EventSource (readyState):
+ *   EventSource.CONNECTING = 0  (conectando ou aguardando reconexão)
+ *   EventSource.OPEN       = 1  (conexão ativa)
+ *   EventSource.CLOSED     = 2  (fechada, não reconecta)
+ *
+ * DIFERENÇA ENTRE onmessage E addEventListener:
+ *   onmessage         → captura apenas eventos SEM campo "event:" no stream
+ *                       (ou seja, eventos do tipo "message" implícito)
+ *   addEventListener  → captura eventos pelo nome exato do campo "event:"
+ *
+ * =============================================================================
+ */
+
+'use strict';
+
+// ─── Referências DOM ──────────────────────────────────────────────────────────
+const statusDot      = document.getElementById('status-dot');
+const statusText     = document.getElementById('status-text');
+const eventLog       = document.getElementById('event-log');
+const metricTotal    = document.getElementById('metric-total');
+const metricOnline   = document.getElementById('metric-online');
+const broadcastInput = document.getElementById('broadcast-input');
+const btnBroadcast   = document.getElementById('btn-broadcast');
+const btnClose       = document.getElementById('btn-close');
+const btnReconnect   = document.getElementById('btn-reconnect');
+const btnClear       = document.getElementById('btn-clear');
+const wirePreview    = document.getElementById('wire-preview');
+
+// ─── Estado local ─────────────────────────────────────────────────────────────
+let totalEvents = 0;       // Contador de eventos recebidos
+let autoScroll  = true;    // Scroll automático do log
+let source      = null;    // Referência ao EventSource atual
+let wireLines   = [];      // Linhas exibidas no painel "wire"
+
+// ─── Inicialização ────────────────────────────────────────────────────────────
+connectSSE();
+
+// =============================================================================
+// FUNÇÃO PRINCIPAL: conecta ao endpoint SSE via EventSource
+// =============================================================================
+function connectSSE() {
+  updateStatus('connecting');
+  logSystem('Tentando conectar ao endpoint SSE: /events …');
+
+  /**
+   * new EventSource(url [, options])
+   *
+   * Internamente o browser:
+   *   1. Faz GET /events com o header Accept: text/event-stream
+   *   2. Verifica que a resposta tem Content-Type: text/event-stream
+   *   3. Mantém a conexão aberta e parseia o stream linha a linha
+   *   4. Entrega eventos parseados aos handlers registrados
+   *
+   * Opções:
+   *   { withCredentials: true }  → inclui cookies na requisição (para CORS autenticado)
+   *
+   * O URL pode ser absolute (https://outro-servidor.com/events) ou relativo (/events).
+   * Ao usar URL de outra origem, o servidor precisa enviar CORS headers.
+   */
+  source = new EventSource('/events');
+
+  // ─── Handler: conexão aberta ────────────────────────────────────────────────
+  /**
+   * onopen é chamado quando o servidor responde com status 200 e
+   * Content-Type: text/event-stream. A conexão HTTP está ativa neste ponto.
+   */
+  source.onopen = () => {
+    updateStatus('open');
+    btnClose.disabled     = false;
+    btnReconnect.disabled = true;
+    logSystem(`Conexão aberta | readyState = ${source.readyState} (OPEN)`);
+  };
+
+  // ─── Handler: erro / desconexão ─────────────────────────────────────────────
+  /**
+   * onerror é chamado em duas situações:
+   *   a) Erro fatal:   servidor retornou status != 200, ou Content-Type errado.
+   *                    readyState passa para CLOSED (2) — sem reconexão.
+   *   b) Queda de rede: conexão perdida inesperadamente.
+   *                    readyState passa para CONNECTING (0) — o browser
+   *                    vai reconectar automaticamente após `retry` ms
+   *                    enviando o header Last-Event-ID com o último id recebido.
+   *
+   * IMPORTANTE: onerror NÃO significa necessariamente que a conexão terminou.
+   * Verifique readyState para saber o estado real.
+   */
+  source.onerror = (evt) => {
+    const state = source.readyState;
+
+    if (state === EventSource.CLOSED) {
+      // Erro fatal: servidor recusou ou respondeu com Content-Type errado
+      updateStatus('error');
+      btnClose.disabled     = true;
+      btnReconnect.disabled = false;
+      logSystem('Conexão encerrada com erro (CLOSED). Reconexão automática desativada.');
+
+    } else if (state === EventSource.CONNECTING) {
+      // Queda de rede: o browser tentará reconectar automaticamente
+      updateStatus('connecting');
+      logSystem('Conexão perdida. Browser vai reconectar automaticamente em 2s (retry)…');
+    }
+  };
+
+  // ─── Handler: evento padrão "message" ───────────────────────────────────────
+  /**
+   * onmessage captura eventos cujo campo "event:" está ausente no stream,
+   * ou cujo valor é literalmente "message".
+   *
+   * Na nossa demo, todos os eventos têm nome explícito (event: connected,
+   * event: ticker, etc.), então onmessage não será acionado — mas deixamos
+   * aqui para fins didáticos.
+   */
+  source.onmessage = (evt) => {
+    // evt.data     → string com o payload (field "data:" concatenado)
+    // evt.lastEventId → último id recebido (field "id:")
+    // evt.origin   → origem do servidor (para validação de segurança)
+    addLog('message', evt.data, evt.lastEventId);
+  };
+
+  // =============================================================================
+  // EVENTOS NOMEADOS — addEventListener vs onmessage
+  // =============================================================================
+  // Para escutar eventos com campo "event: nome", usamos addEventListener.
+  // O nome deve ser EXATAMENTE o mesmo que o servidor envia no campo "event:".
+
+  // ── connected: servidor confirmou a conexão ──────────────────────────────────
+  source.addEventListener('connected', (evt) => {
+    const data = parseJSON(evt.data);
+    addLog('connected', evt.data, evt.lastEventId);
+
+    if (data?.clientsOnline !== undefined) {
+      metricOnline.textContent = data.clientsOnline;
+    }
+
+    // Exibe o wire-format real que chegou
+    addWireLine(`id: ${evt.lastEventId}`);
+    addWireLine(`event: connected`);
+    addWireLine(`data: ${evt.data}`);
+    addWireLine(''); // linha vazia = fim do evento
+  });
+
+  // ── ticker: pulso periódico do servidor (a cada 2s) ─────────────────────────
+  source.addEventListener('ticker', (evt) => {
+    const data = parseJSON(evt.data);
+    addLog('ticker', evt.data, evt.lastEventId);
+
+    if (data?.clientsOnline !== undefined) {
+      metricOnline.textContent = data.clientsOnline;
+    }
+  });
+
+  // ── broadcast: mensagem enviada para todos via POST /broadcast ───────────────
+  source.addEventListener('broadcast', (evt) => {
+    addLog('broadcast', evt.data, evt.lastEventId);
+    addWireEvent('broadcast', evt);
+  });
+
+  // ── alert: evento de alerta simulado ────────────────────────────────────────
+  source.addEventListener('alert', (evt) => {
+    addLog('alert', evt.data, evt.lastEventId);
+    addWireEvent('alert', evt);
+  });
+
+  // ── progress: etapas de progresso simuladas ──────────────────────────────────
+  source.addEventListener('progress', (evt) => {
+    const data = parseJSON(evt.data);
+    const bar  = '█'.repeat(data?.step ?? 0) + '░'.repeat(5 - (data?.step ?? 0));
+    addLog('progress', `[${bar}] ${data?.percent ?? 0}% — passo ${data?.step}/${data?.total}`, evt.lastEventId);
+  });
+
+  source.addEventListener('progress-done', (evt) => {
+    addLog('progress-done', evt.data, evt.lastEventId);
+  });
+
+  // ── custom-id: demonstra o campo id e Last-Event-ID ─────────────────────────
+  source.addEventListener('custom-id', (evt) => {
+    addLog('custom-id', `${evt.data} | lastEventId = ${evt.lastEventId}`, evt.lastEventId);
+    addWireEvent('custom-id', evt);
+  });
+
+  // ── multiline: payload com quebras de linha ──────────────────────────────────
+  /**
+   * Quando o servidor envia várias linhas "data:" consecutivas, o EventSource
+   * concatena-as com '\n' e entrega como uma única string em evt.data.
+   *
+   * No stream:
+   *   data: linha 1\n
+   *   data: linha 2\n
+   *   data: linha 3\n
+   *   \n
+   *
+   * No cliente:
+   *   evt.data === "linha 1\nlinha 2\nlinha 3"
+   */
+  source.addEventListener('multiline', (evt) => {
+    addLog('multiline', JSON.stringify(evt.data), evt.lastEventId);
+
+    addWireLine(`id: ${evt.lastEventId}`);
+    addWireLine(`event: multiline`);
+    evt.data.split('\n').forEach(l => addWireLine(`data: ${l}`));
+    addWireLine('');
+  });
+}
+
+// =============================================================================
+// BROADCAST — envia POST ao servidor, que distribui o evento SSE
+// =============================================================================
+btnBroadcast.addEventListener('click', async () => {
+  const msg = broadcastInput.value.trim();
+  if (!msg) { broadcastInput.focus(); return; }
+
+  try {
+    /**
+     * Usamos fetch() — API nativa do browser — para enviar o POST.
+     * Nada de libs: fetch é XMLHttpRequest moderno, disponível desde 2015.
+     *
+     * O servidor recebe o JSON, itera sobre todos os `res` SSE ativos
+     * e chama res.write() para cada um. O resultado chega aqui via SSE,
+     * não via resposta do fetch.
+     */
+    const res = await fetch('/broadcast', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ text: msg, autor: 'Browser ' + location.port }),
+    });
+
+    const json = await res.json();
+    logSystem(`Broadcast enviado. Destinatários: ${json.recipients}`);
+    broadcastInput.value = '';
+  } catch (err) {
+    logSystem(`Erro ao enviar broadcast: ${err.message}`);
+  }
+});
+
+// ENTER no input aciona o broadcast
+broadcastInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') btnBroadcast.click();
+});
+
+// =============================================================================
+// SIMULAÇÕES — POST /simulate com type específico
+// =============================================================================
+document.querySelectorAll('[data-sim]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const type = btn.dataset.sim;
+    try {
+      await fetch('/simulate', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ type }),
+      });
+      logSystem(`Simulação disparada: "${type}"`);
+    } catch (err) {
+      logSystem(`Erro ao simular "${type}": ${err.message}`);
+    }
+  });
+});
+
+// =============================================================================
+// CONTROLE DA CONEXÃO
+// =============================================================================
+
+btnClose.addEventListener('click', () => {
+  /**
+   * eventSource.close() encerra a conexão imediatamente.
+   * readyState vai para CLOSED (2).
+   * O browser NÃO tentará reconectar — diferente de uma queda de rede.
+   */
+  source.close();
+  updateStatus('closed');
+  btnClose.disabled     = true;
+  btnReconnect.disabled = false;
+  logSystem(`Conexão fechada via close() | readyState = ${source.readyState} (CLOSED)`);
+});
+
+btnReconnect.addEventListener('click', () => {
+  /**
+   * Para reconectar após close(), precisamos criar um novo EventSource.
+   * O objeto fechado não pode ser reutilizado.
+   */
+  logSystem('Reconectando manualmente…');
+  btnReconnect.disabled = true;
+  connectSSE();
+});
+
+btnClear.addEventListener('click', () => {
+  eventLog.innerHTML = '';
+  wireLines          = [];
+  wirePreview.innerHTML = '<span style="color:#334155">← log limpo</span>';
+  totalEvents        = 0;
+  metricTotal.textContent = '0';
+});
+
+// Auto-scroll: clique no log desativa; novo evento reativa
+eventLog.addEventListener('scroll', () => {
+  const atBottom = eventLog.scrollHeight - eventLog.scrollTop <= eventLog.clientHeight + 40;
+  autoScroll = atBottom;
+  document.getElementById('autoscroll-label').textContent =
+    `auto-scroll: ${autoScroll ? 'ativo' : 'pausado'}`;
+});
+
+// =============================================================================
+// HELPERS DE UI
+// =============================================================================
+
+/** Atualiza o badge de status e o indicador visual da conexão */
+function updateStatus(state) {
+  const states = {
+    connecting: { cls: 'connecting', label: 'Conectando…',        detail: 'readyState = 0 (CONNECTING)' },
+    open:       { cls: 'open',       label: 'Conectado',          detail: 'readyState = 1 (OPEN)' },
+    closed:     { cls: 'closed',     label: 'Desconectado',       detail: 'readyState = 2 (CLOSED)' },
+    error:      { cls: 'error',      label: 'Erro de conexão',    detail: 'readyState = 2 (CLOSED)' },
+  };
+
+  const s = states[state] || states.closed;
+  statusDot.className     = `dot ${s.cls}`;
+  statusText.innerHTML    = `<strong>${s.label}</strong> &nbsp;<span style="color:#475569;font-size:.8rem">${s.detail}</span>`;
+}
+
+/** Adiciona uma entrada no log de eventos */
+function addLog(eventName, data, id) {
+  totalEvents++;
+  metricTotal.textContent = totalEvents;
+
+  const entry = document.createElement('div');
+  entry.className = `log-entry ev-${CSS.escape(eventName)}`;
+
+  const time = new Date().toLocaleTimeString('pt-BR', { hour12: false });
+  entry.innerHTML =
+    `<span class="log-time">${time}</span>` +
+    `<span class="log-event">${escapeHtml(eventName)}</span>` +
+    `<span class="log-data">${escapeHtml(data)}</span>`;
+
+  eventLog.appendChild(entry);
+
+  if (autoScroll) {
+    eventLog.scrollTop = eventLog.scrollHeight;
+  }
+}
+
+/** Adiciona uma entrada de sistema (mensagens internas, não eventos SSE) */
+function logSystem(msg) {
+  addLog('system', msg, '—');
+}
+
+/** Adiciona uma linha ao painel de wire-format */
+function addWireLine(line) {
+  wireLines.push(line);
+  if (wireLines.length > 30) wireLines.splice(0, wireLines.length - 30);
+
+  wirePreview.innerHTML = wireLines.map(l => {
+    if (!l) return '<br>';
+    const [field, ...rest] = l.split(': ');
+    const val = rest.join(': ');
+    if (l.startsWith(':')) return `<span style="color:#334155">${escapeHtml(l)}</span>`;
+    return `<span class="field">${escapeHtml(field)}: </span><span class="value">${escapeHtml(val)}</span>`;
+  }).join('\n');
+}
+
+/** Atalho: adiciona as linhas de um EventSource event ao wire panel */
+function addWireEvent(eventName, evt) {
+  addWireLine(`id: ${evt.lastEventId}`);
+  addWireLine(`event: ${eventName}`);
+  addWireLine(`data: ${evt.data}`);
+  addWireLine('');
+}
+
+/** Parse JSON seguro — retorna null se falhar */
+function parseJSON(str) {
+  try { return JSON.parse(str); } catch { return null; }
+}
+
+/** Escapa HTML para evitar XSS ao exibir dados recebidos do servidor */
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+</script>
+
+</body>
+</html>
